@@ -1,0 +1,255 @@
+"""
+PDF Table Extractor to Excel
+Extracts all tables from PDF files and saves them to Excel format
+"""
+
+import os
+import sys
+from pathlib import Path
+
+# Method 1: Using Camelot (Best for PDFs with table borders)
+def extract_with_camelot(pdf_path, output_excel):
+    """
+    Extract tables using Camelot library
+    Best for: PDFs with visible table lines/borders
+    """
+    try:
+        import camelot
+        
+        # Extract all tables from all pages
+        tables = camelot.read_pdf(pdf_path, pages='all', flavor='lattice')
+        
+        # If lattice doesn't find tables, try stream method
+        if len(tables) == 0:
+            print("No tables found with lattice method, trying stream...")
+            tables = camelot.read_pdf(pdf_path, pages='all', flavor='stream')
+        
+        if len(tables) == 0:
+            print("No tables found in the PDF")
+            return False
+        
+        print(f"Found {len(tables)} table(s)")
+        
+        # Export all tables to Excel
+        # Each table will be in a separate sheet
+        with pd.ExcelWriter(output_excel, engine='openpyxl') as writer:
+            for i, table in enumerate(tables):
+                sheet_name = f'Table_{i+1}'
+                table.df.to_excel(writer, sheet_name=sheet_name, index=False)
+                print(f"Exported {sheet_name} (accuracy: {table.parsing_report['accuracy']:.2f}%)")
+        
+        print(f"Successfully exported to {output_excel}")
+        return True
+        
+    except ImportError:
+        print("Camelot not installed. Install with: pip install camelot-py[cv]")
+        return False
+    except Exception as e:
+        print(f"Error with Camelot: {e}")
+        return False
+
+
+# Method 2: Using Tabula (Alternative method)
+def extract_with_tabula(pdf_path, output_excel):
+    """
+    Extract tables using Tabula library
+    Best for: Multi-page PDFs with standard tables
+    """
+    try:
+        import tabula
+        import pandas as pd
+        
+        # Extract all tables from all pages
+        tables = tabula.read_pdf(pdf_path, pages='all', multiple_tables=True)
+        
+        if len(tables) == 0:
+            print("No tables found in the PDF")
+            return False
+        
+        print(f"Found {len(tables)} table(s)")
+        
+        # Export all tables to Excel
+        with pd.ExcelWriter(output_excel, engine='openpyxl') as writer:
+            for i, table in enumerate(tables):
+                sheet_name = f'Table_{i+1}'
+                table.to_excel(writer, sheet_name=sheet_name, index=False)
+                print(f"Exported {sheet_name}")
+        
+        print(f"Successfully exported to {output_excel}")
+        return True
+        
+    except ImportError:
+        print("Tabula not installed. Install with: pip install tabula-py")
+        return False
+    except Exception as e:
+        print(f"Error with Tabula: {e}")
+        return False
+
+
+# Method 3: Using pdfplumber (Most reliable fallback)
+def extract_with_pdfplumber(pdf_path, output_excel):
+    """
+    Extract tables using pdfplumber library
+    Best for: Complex layouts and when other methods fail
+    """
+    try:
+        import pdfplumber
+        import pandas as pd
+        
+        all_tables = []
+        
+        with pdfplumber.open(pdf_path) as pdf:
+            for page_num, page in enumerate(pdf.pages, 1):
+                tables = page.extract_tables()
+                
+                for table_num, table in enumerate(tables):
+                    if table:  # Check if table is not empty
+                        # Convert to DataFrame
+                        df = pd.DataFrame(table[1:], columns=table[0])
+                        all_tables.append({
+                            'page': page_num,
+                            'table': table_num + 1,
+                            'data': df
+                        })
+        
+        if len(all_tables) == 0:
+            print("No tables found in the PDF")
+            return False
+        
+        print(f"Found {len(all_tables)} table(s)")
+        
+        # Export all tables to Excel
+        with pd.ExcelWriter(output_excel, engine='openpyxl') as writer:
+            for i, table_info in enumerate(all_tables):
+                sheet_name = f'Table_{i+1}_P{table_info["page"]}'
+                table_info['data'].to_excel(writer, sheet_name=sheet_name, index=False)
+                print(f"Exported {sheet_name}")
+        
+        print(f"Successfully exported to {output_excel}")
+        return True
+        
+    except ImportError:
+        print("pdfplumber not installed. Install with: pip install pdfplumber")
+        return False
+    except Exception as e:
+        print(f"Error with pdfplumber: {e}")
+        return False
+
+
+# Main extraction function with automatic fallback
+def extract_pdf_tables(pdf_path, output_excel=None, method='auto'):
+    """
+    Extract all tables from PDF and save to Excel
+    
+    Parameters:
+    -----------
+    pdf_path : str
+        Path to the PDF file
+    output_excel : str, optional
+        Path for output Excel file (default: same name as PDF)
+    method : str
+        Extraction method: 'camelot', 'tabula', 'pdfplumber', or 'auto'
+        'auto' tries all methods until one succeeds
+    
+    Returns:
+    --------
+    bool : True if successful, False otherwise
+    """
+    import pandas as pd
+    
+    # Validate PDF file
+    if not os.path.exists(pdf_path):
+        print(f"Error: File {pdf_path} not found")
+        return False
+    
+    # Set default output path
+    if output_excel is None:
+        pdf_name = Path(pdf_path).stem
+        output_excel = f"{pdf_name}_tables.xlsx"
+    
+    print(f"Processing: {pdf_path}")
+    print(f"Output: {output_excel}")
+    print("-" * 50)
+    
+    # Try extraction methods
+    if method == 'camelot':
+        return extract_with_camelot(pdf_path, output_excel)
+    elif method == 'tabula':
+        return extract_with_tabula(pdf_path, output_excel)
+    elif method == 'pdfplumber':
+        return extract_with_pdfplumber(pdf_path, output_excel)
+    elif method == 'auto':
+        # Try methods in order of reliability
+        print("Trying Camelot method...")
+        if extract_with_camelot(pdf_path, output_excel):
+            return True
+        
+        print("\nTrying Tabula method...")
+        if extract_with_tabula(pdf_path, output_excel):
+            return True
+        
+        print("\nTrying pdfplumber method...")
+        if extract_with_pdfplumber(pdf_path, output_excel):
+            return True
+        
+        print("\nAll methods failed. Please check your PDF file.")
+        return False
+    else:
+        print(f"Unknown method: {method}")
+        return False
+
+
+# Example usage
+if __name__ == "__main__":
+    # Example 1: Basic usage
+    pdf_file = "sample.pdf"
+    extract_pdf_tables(pdf_file)
+    
+    # Example 2: Specify output file
+    # extract_pdf_tables("input.pdf", "output_tables.xlsx")
+    
+    # Example 3: Use specific method
+    # extract_pdf_tables("input.pdf", method='camelot')
+    
+    # Example 4: Process from command line
+    # if len(sys.argv) > 1:
+    #     pdf_path = sys.argv[1]
+    #     output_path = sys.argv[2] if len(sys.argv) > 2 else None
+    #     extract_pdf_tables(pdf_path, output_path)
+
+
+#######################################################################################
+#######################################################################################
+#######################################################################################
+#######################################################################################
+#######################################################################################
+#######################################################################################
+#######################################################################################
+# Core requirement
+pip install pandas openpyxl
+
+# Option 1: Camelot (recommended for tables with borders)
+pip install camelot-py[cv]
+# On Windows, you may also need: pip install ghostscript
+
+# Option 2: Tabula (good for general PDFs)
+pip install tabula-py
+# Requires Java to be installed
+
+# Option 3: pdfplumber (most reliable fallback)
+pip install pdfplumber
+
+
+
+# Simple usage - extracts tables and saves to Excel
+extract_pdf_tables("report.pdf")
+
+# Specify custom output filename
+extract_pdf_tables("report.pdf", "extracted_data.xlsx")
+
+# Use specific extraction method
+extract_pdf_tables("report.pdf", method='camelot')  # or 'tabula', 'pdfplumber'
+
+# Auto mode (tries all methods until success)
+extract_pdf_tables("report.pdf", method='auto')
+
